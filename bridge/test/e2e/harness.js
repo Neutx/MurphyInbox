@@ -1,20 +1,21 @@
 // End-to-end harness: the real Worker (Vite dev server with the Cloudflare plugin, a fresh local
 // D1, external APIs pointed at test/mock/server.ts), set up like a new install, and the bridge on
 // localhost ports. Nothing leaves the machine.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
-import { rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { startBridge } from '../../src/index.js';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-const BRIDGE_DIR = join(ROOT, 'bridge');
 export const APP = 'http://localhost:5175';
 export const MOCK = 'http://127.0.0.1:8790';
 // Must match vite.config.ts (e2eVars).
 export const BRIDGE_TOKEN = 'e2e-bridge-token-0123456789abcdef';
 const ENCRYPTION_KEY = 'e2e-encryption-key-0123456789abcdef0123456789';
+// Throwaway credentials for the local test instance only.
 export const PASSWORD = 'correct horse battery staple';
 export const PORTS = { imap: 19930, imapPlain: 11430, smtpTls: 14650, smtpStartTls: 15870 };
 
@@ -142,14 +143,28 @@ export function totp(secret, time = Date.now()) {
   return String((mac.readUInt32BE(o) & 0x7fffffff) % 1_000_000).padStart(6, '0');
 }
 
+// A self-signed certificate for localhost, made per run so no key lives in the repository.
+let testCert;
+function localhostCert() {
+  if (testCert && existsSync(testCert.key)) return testCert;
+  const dir = mkdtempSync(join(tmpdir(), 'murphyinbox-bridge-tls-'));
+  const cert = join(dir, 'localhost.crt');
+  const key = join(dir, 'localhost.key');
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=localhost',
+    '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1', '-keyout', key, '-out', cert], { stdio: 'ignore' });
+  testCert = { cert, key };
+  return testCert;
+}
+
 export async function startTestBridge(dataDir) {
   rmSync(dataDir, { recursive: true, force: true });
+  const tls = localhostCert();
   return startBridge({
     workerUrl: APP,
     bridgeToken: BRIDGE_TOKEN,
     serverName: 'localhost',
-    tlsCert: join(BRIDGE_DIR, 'test', 'fixtures', 'localhost.crt'),
-    tlsKey: join(BRIDGE_DIR, 'test', 'fixtures', 'localhost.key'),
+    tlsCert: tls.cert,
+    tlsKey: tls.key,
     imapPort: PORTS.imap,
     imapPlainPort: PORTS.imapPlain,
     smtpTlsPort: PORTS.smtpTls,
