@@ -1,7 +1,8 @@
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router';
-import { CalendarClock, Download, Forward, Funnel, MonitorSmartphone, Palette, PenLine, ShieldCheck, Tag, UserRound } from 'lucide-react';
+import { CalendarClock, Download, Forward, Funnel, Mail, MonitorSmartphone, Palette, PenLine, ShieldCheck, Tag, UserRound } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { AppearanceSettings, DevicesSettings, ProfileSettings, SecuritySettings } from './AccountSettings';
+import { MailAppsSettings } from './MailAppsSettings';
 import { MAIL_SECTIONS, MailboxSettings, type MailSection } from './MailboxSettings';
 
 const ACCOUNT = [
@@ -9,6 +10,7 @@ const ACCOUNT = [
   { to: 'appearance', label: 'Appearance', Icon: Palette, element: <AppearanceSettings /> },
   { to: 'security', label: 'Security', Icon: ShieldCheck, element: <SecuritySettings /> },
   { to: 'devices', label: 'Devices', Icon: MonitorSmartphone, element: <DevicesSettings /> },
+  { to: 'mail-apps', label: 'Mail apps', Icon: Mail, element: <MailAppsSettings /> },
 ];
 
 const MAIL_ICONS: Record<MailSection, typeof UserRound> = {

@@ -460,6 +460,53 @@ export async function applyThreadAction(
   await db.batch(stmts);
 }
 
+// Per-message read state, for IMAP's \Seen (the web app's read/unread act on whole threads). The
+// thread's unread count is recounted the same way the 'unread' action does.
+export async function setMessagesRead(db: D1Database, messages: { id: number; threadId: number; mailboxId: number }[], read: boolean): Promise<void> {
+  if (!messages.length) return;
+  const ids = messages.map((m) => m.id);
+  const threadIds = [...new Set(messages.map((m) => m.threadId))];
+  await db.batch([
+    db.prepare(`UPDATE messages SET is_read = ? WHERE id IN (${placeholders(ids.length)}) AND direction = 'in' AND is_read != ?`).bind(read ? 1 : 0, ...ids, read ? 1 : 0),
+    db
+      .prepare(
+        `UPDATE threads SET unread_count = (SELECT COUNT(*) FROM messages WHERE thread_id = threads.id AND is_read = 0 AND direction = 'in'), updated_at = ? WHERE id IN (${placeholders(threadIds.length)})`,
+      )
+      .bind(Date.now(), ...threadIds),
+    ...[...new Set(messages.map((m) => m.mailboxId))].map((m) => bumpState(db, m)),
+  ]);
+}
+
+// Deletes single messages for good (IMAP EXPUNGE in Trash or Spam) and recounts their threads;
+// a thread left without messages goes too. Thread-wide deletes use applyThreadAction('delete').
+export async function deleteMessages(env: Env, settings: AppSettings, messages: { id: number; threadId: number; mailboxId: number }[]): Promise<void> {
+  if (!messages.length) return;
+  const db = env.DB;
+  const ids = messages.map((m) => m.id);
+  const threadIds = [...new Set(messages.map((m) => m.threadId))];
+  const inIds = `(${placeholders(ids.length)})`;
+  const inThreads = `(${placeholders(threadIds.length)})`;
+  const raws = await all<{ raw_key: string; raw_store: 'd1' | 'r2' }>(db, `SELECT raw_key, raw_store FROM messages WHERE id IN ${inIds} AND raw_key IS NOT NULL`, ...ids);
+  const uploads = await all<{ upload_key: string }>(db, `SELECT upload_key FROM attachments WHERE message_id IN ${inIds} AND upload_key LIKE 'uploads/%'`, ...ids);
+  await db.batch([
+    db.prepare(`DELETE FROM messages WHERE id IN ${inIds}`).bind(...ids),
+    db
+      .prepare(
+        `UPDATE threads SET
+           message_count = (SELECT COUNT(*) FROM messages WHERE thread_id = threads.id AND status != 'draft'),
+           unread_count = (SELECT COUNT(*) FROM messages WHERE thread_id = threads.id AND is_read = 0 AND direction = 'in'),
+           draft_count = (SELECT COUNT(*) FROM messages WHERE thread_id = threads.id AND status = 'draft'),
+           has_attachments = (SELECT COALESCE(MAX(has_attachments), 0) FROM messages WHERE thread_id = threads.id),
+           updated_at = ?
+         WHERE id IN ${inThreads}`,
+      )
+      .bind(Date.now(), ...threadIds),
+    db.prepare(`DELETE FROM threads WHERE id IN ${inThreads} AND NOT EXISTS (SELECT 1 FROM messages WHERE thread_id = threads.id)`).bind(...threadIds),
+    ...[...new Set(messages.map((m) => m.mailboxId))].map((m) => bumpState(db, m)),
+  ]);
+  await deleteBlobs(env, settings, raws, uploads.map((u) => u.upload_key));
+}
+
 export async function deleteBlobs(env: Env, settings: AppSettings, raws: { raw_key: string; raw_store: 'd1' | 'r2' }[], uploadKeys: string[] = []): Promise<void> {
   const d1 = raws.filter((r) => r.raw_store === 'd1').map((r) => r.raw_key);
   const r2 = [...raws.filter((r) => r.raw_store === 'r2').map((r) => r.raw_key), ...uploadKeys];

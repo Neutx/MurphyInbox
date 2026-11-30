@@ -18,13 +18,14 @@ const e2eVars = {
   MAILJET_API_BASE: 'http://127.0.0.1:8790/mailjet',
   GITHUB_API_BASE: 'http://127.0.0.1:8790/github',
   WORKER_NAME: 'murphyinbox',
+  BRIDGE_TOKEN: 'e2e-bridge-token-0123456789abcdef',
 };
 
 export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    cloudflare(e2e ? { persistState: { path: '.wrangler/e2e-state' }, config: { vars: e2eVars } } : {}),
+    cloudflare(e2e ? { persistState: { path: process.env.OI_E2E_STATE || '.wrangler/e2e-state' }, config: { vars: e2eVars } } : {}),
   ],
   publicDir: 'src/web/public',
   define: {

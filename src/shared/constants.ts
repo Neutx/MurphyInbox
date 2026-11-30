@@ -22,6 +22,30 @@ export const FREE_LIMITS = {
 // most 1.9 MB as UTF-8, under D1's 2 MB value limit.
 export const RAW_D1_MAX_BYTES = 950_000;
 
+// IMAP and SMTP for mail apps go through the bridge (bridge/), which runs on its own small server.
+// Its hosts are imap.<domain> and smtp.<domain>, where <domain> is the app's own domain without its
+// first label (mail.example.com -> example.com). Set MAIL_SERVER_HOST to a domain to override this
+// for every deployment built from this copy, or set the Worker variable of the same name.
+export const MAIL_SERVER_HOST: string | null = null;
+export const IMAP_PORT = 993;
+export const SMTP_PORT_TLS = 465;
+export const SMTP_PORT_STARTTLS = 587;
+// The largest message the bridge accepts over SMTP; matches the Worker's inbound and import limit.
+export const MAX_SUBMISSION_BYTES = 25 * 1024 * 1024;
+
+// The host to derive the bridge's names from: the configured app URL, unless that is a workers.dev
+// address (nobody can add imap.* records there), then the custom domain the request came in on.
+export function mailAppHost(appUrl: string | null, requestUrl: string): string {
+  const hosts = [appUrl, requestUrl].filter((u): u is string => !!u).map((u) => new URL(u).host);
+  return hosts.find((h) => !/\.workers\.dev(:\d+)?$/i.test(h)) ?? hosts[0];
+}
+
+export function mailServerHosts(appHost: string, override?: string | null): { imap: string; smtp: string } {
+  const host = appHost.replace(/:\d+$/, '');
+  const base = (override || MAIL_SERVER_HOST || host.split('.').slice(1).join('.') || host).toLowerCase();
+  return { imap: `imap.${base}`, smtp: `smtp.${base}` };
+}
+
 export const DEFAULT_SETTINGS = {
   maxInboundMb: 25,
   trashRetentionDays: 30,

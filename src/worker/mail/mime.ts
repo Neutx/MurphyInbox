@@ -26,6 +26,8 @@ export interface MimeMessage {
   date?: Date;
   headers?: Record<string, string>;
   attachments?: MimeAttachment[];
+  // Fixed boundaries (prefix plus a counter), so rebuilding the same message gives the same bytes.
+  boundaryPrefix?: string;
 }
 
 const CRLF = '\r\n';
@@ -142,8 +144,7 @@ function attachmentPart(a: MimeAttachment): string {
   return headers.join(CRLF) + CRLF + CRLF + base64Lines(a.content);
 }
 
-function multipart(subtype: string, parts: string[]): string {
-  const boundary = `=_oi_${crypto.randomUUID().replace(/-/g, '')}`;
+function multipart(subtype: string, parts: string[], boundary: string): string {
   return (
     `Content-Type: multipart/${subtype}; boundary="${boundary}"` +
     CRLF +
@@ -174,10 +175,12 @@ export function buildMime(msg: MimeMessage): string {
 
   const inline = (msg.attachments ?? []).filter((a) => a.inline && a.contentId);
   const files = (msg.attachments ?? []).filter((a) => !(a.inline && a.contentId));
+  let n = 0;
+  const boundary = () => (msg.boundaryPrefix ? `${msg.boundaryPrefix}${n++}` : `=_oi_${crypto.randomUUID().replace(/-/g, '')}`);
 
-  let body = msg.html ? multipart('alternative', [textPart('text/plain', msg.text), textPart('text/html', msg.html)]) : textPart('text/plain', msg.text);
-  if (inline.length) body = multipart('related', [body, ...inline.map(attachmentPart)]);
-  if (files.length) body = multipart('mixed', [body, ...files.map(attachmentPart)]);
+  let body = msg.html ? multipart('alternative', [textPart('text/plain', msg.text), textPart('text/html', msg.html)], boundary()) : textPart('text/plain', msg.text);
+  if (inline.length) body = multipart('related', [body, ...inline.map(attachmentPart)], boundary());
+  if (files.length) body = multipart('mixed', [body, ...files.map(attachmentPart)], boundary());
 
   return headers.map(([k, v]) => foldHeader(k, v)).join(CRLF) + CRLF + body + CRLF;
 }

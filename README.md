@@ -13,7 +13,7 @@ your own Cloudflare account, with apps for Windows, macOS and Android.
 [![Deploy to Cloudflare](https://img.shields.io/badge/deploy-Cloudflare-f38020?logo=cloudflare&logoColor=white)](https://deploy.workers.cloudflare.com/?url=https://github.com/Neutx/MurphyInbox)
 [![License: MIT](https://img.shields.io/badge/license-MIT-1665c1.svg)](LICENSE)
 
-[Download](#download) · [Features](#features) · [Screenshots](#screenshots) · [Deploy](#deploy) · [Free-tier limits](#free-tier-limits) · [Roadmap](#roadmap)
+[Download](#download) · [Features](#features) · [Screenshots](#screenshots) · [Deploy](#deploy) · [Mail apps](#use-with-gmail-outlook-apple-mail) · [Free-tier limits](#free-tier-limits) · [Roadmap](#roadmap)
 
 </div>
 
@@ -50,6 +50,7 @@ The apps are not yet signed with paid certificates, so each system asks once:
 - Send through Resend, Brevo, Mailjet, Cloudflare Email Sending or any SMTP server. When one provider reaches its free limit, mail moves on to the next.
 - Threads, All Mail, search (`from:` `has:attachment` `before:`), labels, filters, snooze, scheduled send and undo send.
 - Signatures, auto-reply, drafts, a command palette (Ctrl/⌘ K) and keyboard shortcuts.
+- IMAP and SMTP for the Gmail app, Outlook, Apple Mail and Thunderbird, with app passwords. See [Use with Gmail, Outlook, Apple Mail](#use-with-gmail-outlook-apple-mail).
 
 **Everywhere you are**
 
@@ -120,7 +121,7 @@ The apps are not yet signed with paid certificates, so each system asks once:
 
 ## How it works
 
-Everything runs inside your own Cloudflare account. There is no MurphyInbox server in between.
+Everything runs inside your own Cloudflare account. There is no MurphyInbox server in between; only IMAP and SMTP for mail apps need a small VM of your own (optional).
 
 | Part | What it does |
 | --- | --- |
@@ -130,6 +131,7 @@ Everything runs inside your own Cloudflare account. There is no MurphyInbox serv
 | **A sending provider** | Delivers outgoing mail (Resend, Brevo, Mailjet, Cloudflare or SMTP), with fallback between them |
 | **R2 (optional)** | Keeps attachments of any size |
 | **Apps** ([desktop/](desktop/), [android/](android/)) | Electron for Windows and macOS, a Trusted Web Activity for Android. All three load the web app |
+| **Bridge (optional)** ([bridge/](bridge/)) | IMAP and SMTP for mail apps, on a small VM of your own. Stores no mail |
 
 Push notifications use the standard Web Push protocol, encrypted on the Worker with WebCrypto, and are delivered free by Apple, Google and Mozilla's push services.
 
@@ -184,6 +186,44 @@ Push notifications use the standard Web Push protocol, encrypted on the Worker w
 
 </details>
 
+## Use with Gmail, Outlook, Apple Mail
+
+Any mail app that speaks IMAP can read and send your MurphyInbox mail: the Gmail app on Android
+and iPhone (add an **Other** account), Outlook, Apple Mail, Thunderbird and the rest. The settings
+are in **Settings → Mail apps**:
+
+| | Server | Port | Security |
+| --- | --- | --- | --- |
+| **Incoming (IMAP)** | `imap.murphylabs.org` | 993 | SSL/TLS |
+| **Outgoing (SMTP)** | `smtp.murphylabs.org` | 465, or 587 | SSL/TLS, or STARTTLS |
+| **Username** | your full mailbox address | | |
+| **Password** | an app password, or your account password if two-factor is off | | |
+
+**App passwords.** Create one per app in **Settings → Mail apps** and revoke it there when a device
+is lost; the app stops syncing at once. With two-factor sign-in on, mail apps need an app
+password. Each mailbox you belong to (shared inboxes, other domains) is added as its own account,
+with the same password.
+
+**What syncs.** Read and unread, stars (flags), moving between folders, deleting, drafts and sent
+mail stay in step with the web app in both directions; new mail reaches apps that keep a
+connection open within about 25 seconds. Mail sent from an app goes through your sending
+providers like mail sent from the web app, threads with the conversation and appears in Sent.
+
+> [!NOTE]
+> Folders belong to conversations in MurphyInbox, so moving, archiving or deleting one message in a
+> mail app moves its whole conversation, and a star shows on every message of it. Creating your
+> own folders isn't supported; use labels in the web app.
+
+**Running it.** Workers can't accept IMAP or SMTP connections, so a small companion service, the
+bridge, runs on a VM (an Oracle Cloud Always Free instance with 1 GB RAM is enough) and talks to
+your Worker over HTTPS. It stores no mail and stays within the free tiers: one shared poll every
+25 seconds, folders listed again only when something changed. Point `imap.` and `smtp.` at the VM
+(DNS only, not proxied), run `sudo bash bridge/deploy/install.sh --domain <your domain>` on it, and
+give the Worker the token it prints with `npx wrangler secret put BRIDGE_TOKEN`. Details,
+the IMAP folder mapping and the request budget are in [bridge/README.md](bridge/README.md);
+the scripts are in [bridge/deploy](bridge/deploy). Thunderbird and Outlook find these settings by
+themselves once `autoconfig.` points at the app (see `bridge/deploy/dns-records.mjs`).
+
 ## Free-tier limits
 
 | What | Free limit |
@@ -233,7 +273,6 @@ The Android build is signed with the key in the repository secrets (`ANDROID_KEY
 
 Planned, **not available yet**:
 
-- [ ] **IMAP and SMTP access**, so Apple Mail, Outlook and Thunderbird can use your mailboxes.
 - [ ] **Nightly backups** to your R2 bucket.
 - [ ] **Calendar invites** with Accept and Decline.
 - [ ] **Inbox API** with per-user keys, and **webhooks** for incoming mail.

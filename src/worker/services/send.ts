@@ -59,9 +59,11 @@ interface MessageRow {
   attempts: number;
   send_at: number | null;
   sent_by: number | null;
+  raw_key: string | null;
+  raw_store: 'd1' | 'r2' | null;
 }
 
-function cleanList(list: Address[]): Address[] {
+export function cleanList(list: Address[]): Address[] {
   const seen = new Set<string>();
   const out: Address[] = [];
   for (const a of list) {
@@ -74,7 +76,7 @@ function cleanList(list: Address[]): Address[] {
   return out;
 }
 
-async function fromAddressFor(db: D1Database, mailboxId: number, from: string): Promise<{ address: string; displayName: string }> {
+export async function fromAddressFor(db: D1Database, mailboxId: number, from: string): Promise<{ address: string; displayName: string }> {
   const row = await first<{ address: string; display_name: string | null; mailbox_name: string }>(
     db,
     'SELECT a.address, a.display_name, m.display_name AS mailbox_name FROM addresses a JOIN mailboxes m ON m.id = a.mailbox_id WHERE a.address = ? AND a.mailbox_id = ?',
@@ -226,7 +228,11 @@ export async function saveDraft(env: Env, user: SessionUser, input: ComposeInput
 
 export async function deleteDraft(env: Env, user: SessionUser, id: number): Promise<void> {
   const db = env.DB;
-  const m = await first<{ thread_id: number; mailbox_id: number; status: string }>(db, 'SELECT thread_id, mailbox_id, status FROM messages WHERE id = ?', id);
+  const m = await first<{ thread_id: number; mailbox_id: number; status: string; raw_key: string | null; raw_store: 'd1' | 'r2' | null }>(
+    db,
+    'SELECT thread_id, mailbox_id, status, raw_key, raw_store FROM messages WHERE id = ?',
+    id,
+  );
   if (!m || m.status !== 'draft') throw notFound('Draft not found.');
   const access = await first(db, 'SELECT 1 FROM mailbox_members WHERE mailbox_id = ? AND user_id = ?', m.mailbox_id, user.id);
   if (!access) throw notFound('Draft not found.');
@@ -242,6 +248,8 @@ export async function deleteDraft(env: Env, user: SessionUser, id: number): Prom
     const r2 = await storeFor(env, settings, 'r2');
     await r2?.delete(uploads.map((u) => u.upload_key)).catch(() => undefined);
   }
+  // Drafts saved by mail apps keep their .eml; apps replace drafts on every save.
+  if (m.raw_key && m.raw_store) await (await storeFor(env, await loadSettings(db), m.raw_store))?.delete([m.raw_key]).catch(() => undefined);
 }
 
 // Queues a draft: sends now, or schedules it.
@@ -493,12 +501,28 @@ async function recordSent(
       logError('send.archive_failed', e, { id: m.id });
     }
   }
+  // buildMime puts inline images (with a Content-ID) first, then files; the scanner reads the
+  // parts back in the same order.
+  const ordered = [...attachments.filter((a) => a.att.inline && a.att.contentId), ...attachments.filter((a) => !(a.att.inline && a.att.contentId))];
+  const scanned = rawStore && attachments.length ? scan(bytes).attachments : [];
+  // A message submitted by a mail app keeps its original .eml, which its attachments point into.
+  // It is replaced by the archived copy only when that copy was stored and every attachment can
+  // be re-pointed into it; otherwise the original stays and the archived copy is dropped.
+  const keepOriginal = !!m.raw_key && (!rawStore || scanned.length < ordered.length);
+  if (keepOriginal && rawStore) {
+    await (await storeFor(env, settings, rawStore))?.delete([rawKey]).catch(() => undefined);
+    rawStore = null;
+  }
   const stmts: D1PreparedStatement[] = [
-    db
-      .prepare(
-        "UPDATE messages SET status = 'sent', provider_id = ?, provider_message_id = ?, sent_at = ?, attempts = attempts + 1, error = NULL, send_at = NULL, raw_key = ?, raw_store = ?, size = ? WHERE id = ?",
-      )
-      .bind(provider.id, providerMessageId, now, rawStore ? rawKey : null, rawStore, bytes.byteLength, m.id),
+    keepOriginal
+      ? db
+          .prepare("UPDATE messages SET status = 'sent', provider_id = ?, provider_message_id = ?, sent_at = ?, attempts = attempts + 1, error = NULL, send_at = NULL WHERE id = ?")
+          .bind(provider.id, providerMessageId, now, m.id)
+      : db
+          .prepare(
+            "UPDATE messages SET status = 'sent', provider_id = ?, provider_message_id = ?, sent_at = ?, attempts = attempts + 1, error = NULL, send_at = NULL, raw_key = ?, raw_store = ?, size = ? WHERE id = ?",
+          )
+          .bind(provider.id, providerMessageId, now, rawStore ? rawKey : null, rawStore, bytes.byteLength, m.id),
   ];
   const thread = await first<{ participants: string }>(db, 'SELECT participants FROM threads WHERE id = ?', m.thread_id);
   const participants = mergeParticipants(parseJson<Address[]>(thread?.participants, []), { name: m.from_name, address: m.from_addr });
@@ -529,10 +553,6 @@ async function recordSent(
   // can be deleted.
   const uploadKeys: string[] = [];
   if (rawStore && attachments.length) {
-    // buildMime puts inline images (with a Content-ID) first, then files; the scanner reads the
-    // parts back in the same order.
-    const ordered = [...attachments.filter((a) => a.att.inline && a.att.contentId), ...attachments.filter((a) => !(a.att.inline && a.att.contentId))];
-    const scanned = scan(bytes).attachments;
     const keys = await all<{ id: number; upload_key: string | null }>(
       db,
       `SELECT id, upload_key FROM attachments WHERE id IN (${placeholders(attachments.length)})`,
@@ -552,6 +572,9 @@ async function recordSent(
   }
   await db.batch(stmts);
   if (uploadKeys.length) await (await storeFor(env, settings, 'r2'))?.delete(uploadKeys).catch(() => undefined);
+  if (rawStore && m.raw_key && m.raw_store && m.raw_key !== rawKey) {
+    await (await storeFor(env, settings, m.raw_store))?.delete([m.raw_key]).catch(() => undefined);
+  }
 }
 
 // Cron: sends scheduled messages that are due, retries retryable failures, and recovers

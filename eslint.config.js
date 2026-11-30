@@ -5,7 +5,7 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
 
 export default defineConfig(
-  { ignores: ['dist/', '.wrangler/', 'node_modules/', 'coverage/', 'test-results/', 'playwright-report/', 'test/fixtures/', 'desktop/node_modules/', 'desktop/dist/', 'android/'] },
+  { ignores: ['dist/', '.wrangler/', 'node_modules/', 'coverage/', 'test-results/', 'playwright-report/', 'test/fixtures/', 'desktop/node_modules/', 'desktop/dist/', 'android/', 'bridge/node_modules/', 'bridge/data/'] },
   js.configs.recommended,
   tseslint.configs.recommended,
   {
@@ -34,7 +34,7 @@ export default defineConfig(
     languageOptions: { globals: globals.serviceworker },
   },
   {
-    files: ['scripts/**', 'desktop/**/*.js', 'test/mock/**', 'test/e2e/**', '*.config.{js,ts}'],
+    files: ['scripts/**', 'desktop/**/*.js', 'test/mock/**', 'test/e2e/**', 'bridge/**/*.{js,mjs}', '*.config.{js,ts}'],
     languageOptions: { globals: globals.node },
   },
 );

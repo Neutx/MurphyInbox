@@ -1,9 +1,10 @@
-// The signed-in user's own account: profile, password, two-factor, sessions, trusted senders.
+// The signed-in user's own account: profile, password, two-factor, sessions, trusted senders,
+// push devices and app passwords for mail apps.
 import { Hono } from 'hono';
 import type { AppBindings } from '../types';
-import { body } from '../lib/validate';
-import { passwordChangeSchema, profileSchema, pushEndpointSchema, pushSubscriptionSchema, totpSchema, trustedSenderSchema } from '../../shared/schemas';
-import { all, first, run } from '../db/db';
+import { body, intParam } from '../lib/validate';
+import { appPasswordSchema, passwordChangeSchema, profileSchema, pushEndpointSchema, pushSubscriptionSchema, totpSchema, trustedSenderSchema } from '../../shared/schemas';
+import { all, first, placeholders, run } from '../db/db';
 import { currentUser, clientIp } from '../auth/middleware';
 import { verifyPassword } from '../lib/password';
 import { decrypt, encrypt } from '../lib/crypto';
@@ -12,6 +13,9 @@ import { badRequest, HttpError, notFound } from '../lib/errors';
 import { changePassword, type UserRow } from '../services/users';
 import { audit } from '../services/audit';
 import { pushTo, vapidKeys } from '../services/push';
+import { createAppPassword, listAppPasswords, revokeAppPassword } from '../services/app-passwords';
+import { accessibleMailboxes } from '../auth/access';
+import { IMAP_PORT, mailAppHost, mailServerHosts, SMTP_PORT_STARTTLS, SMTP_PORT_TLS } from '../../shared/constants';
 
 export const account = new Hono<AppBindings>();
 
@@ -174,5 +178,40 @@ account.post('/push/test', async (c) => {
     tag: 'test',
   });
   if (!sent) throw new HttpError(502, 'push_failed', 'The push service did not accept the notification. Turn notifications off and on again.');
+  return c.json({ ok: true });
+});
+
+// Mail apps (IMAP and SMTP through the bridge): server settings, and app passwords for apps that
+// can't do two-factor sign-in.
+account.get('/mail-apps', async (c) => {
+  const user = currentUser(c);
+  const settings = c.get('settings');
+  const appHost = mailAppHost(settings.appUrl, c.req.url);
+  const hosts = mailServerHosts(appHost, c.env.MAIL_SERVER_HOST);
+  const ids = (await accessibleMailboxes(c.env.DB, user)).map((a) => a.mailboxId);
+  const boxes = ids.length
+    ? await all<{ address: string }>(c.env.DB, `SELECT address FROM mailboxes WHERE id IN (${placeholders(ids.length)}) ORDER BY address`, ...ids)
+    : [];
+  return c.json({
+    imap: { host: hosts.imap, port: IMAP_PORT, security: 'SSL/TLS' },
+    smtp: { host: hosts.smtp, port: SMTP_PORT_TLS, security: 'SSL/TLS', altPort: SMTP_PORT_STARTTLS, altSecurity: 'STARTTLS' },
+    addresses: boxes.map((b) => b.address),
+    totpEnabled: user.totpEnabled,
+    passwords: await listAppPasswords(c.env.DB, user.id),
+  });
+});
+
+account.post('/app-passwords', async (c) => {
+  const user = currentUser(c);
+  const { name } = await body(c, appPasswordSchema);
+  const created = await createAppPassword(c.env.DB, user.id, name);
+  await audit(c.env.DB, { userId: user.id, action: 'account.app_password_created', target: name, ip: clientIp(c) });
+  return c.json(created);
+});
+
+account.delete('/app-passwords/:id', async (c) => {
+  const user = currentUser(c);
+  await revokeAppPassword(c.env.DB, user.id, intParam(c, 'id'));
+  await audit(c.env.DB, { userId: user.id, action: 'account.app_password_revoked', ip: clientIp(c) });
   return c.json({ ok: true });
 });

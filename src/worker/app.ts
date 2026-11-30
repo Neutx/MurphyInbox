@@ -1,5 +1,5 @@
 // The Hono API. Static assets (the web app) are served by Cloudflare before the Worker runs;
-// wrangler.jsonc sends only /api/* here (run_worker_first).
+// wrangler.jsonc sends /api/* here (run_worker_first); index.ts answers autoconfiguration first.
 import { Hono } from 'hono';
 import type { AppBindings } from './types';
 import type { Env } from './env';
@@ -19,6 +19,7 @@ import { mail } from './routes/mail';
 import { compose } from './routes/compose';
 import { admin } from './routes/admin';
 import { webhooks } from './routes/webhooks';
+import { bridge } from './routes/bridge';
 
 export const app = new Hono<AppBindings>().basePath('/api');
 
@@ -73,7 +74,8 @@ app.use('*', async (c, next) => {
   await migrated(c.env);
   c.set('settings', await loadSettings(c.env.DB));
   const path = c.req.path;
-  if (path.startsWith('/api/webhooks/')) return next();
+  // Webhooks and the IMAP bridge authenticate with their own secrets, not a session.
+  if (path.startsWith('/api/webhooks/') || path.startsWith('/api/bridge/')) return next();
   const s = await loadSession(c);
   c.set('user', s?.user ?? null);
   c.set('session', s?.session ?? null);
@@ -86,6 +88,7 @@ app.use('*', async (c, next) => {
 app.route('/setup', setup);
 app.route('/auth', auth);
 app.route('/webhooks', webhooks);
+app.route('/bridge', bridge);
 
 // A forced password change still allows changing the password (and reading the session).
 app.use('/account/*', async (c, next) => {

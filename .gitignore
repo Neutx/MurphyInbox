@@ -24,6 +24,12 @@ docs/creds.txt
 .notes/
 CLAUDE.md
 
+# IMAP/SMTP bridge: dependencies, local UID store, local config
+bridge/node_modules/
+bridge/data/
+bridge/*.env
+!bridge/bridge.env.example
+
 # Native app builds
 android/.gradle/
 android/build/

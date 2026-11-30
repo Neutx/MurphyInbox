@@ -237,3 +237,12 @@ describe('dashboard figures', () => {
     expect(num(100_000)).toBe('100K');
   });
 });
+
+describe('mail server hosts', () => {
+  it('derives imap. and smtp. from the app host, without its port', async () => {
+    const { mailServerHosts } = await import('../../src/shared/constants');
+    expect(mailServerHosts('mail.murphylabs.org')).toEqual({ imap: 'imap.murphylabs.org', smtp: 'smtp.murphylabs.org' });
+    expect(mailServerHosts('localhost:5175')).toEqual({ imap: 'imap.localhost', smtp: 'smtp.localhost' });
+    expect(mailServerHosts('mail.murphylabs.org', 'example.net')).toEqual({ imap: 'imap.example.net', smtp: 'smtp.example.net' });
+  });
+});

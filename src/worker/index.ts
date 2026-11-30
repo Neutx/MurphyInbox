@@ -1,14 +1,18 @@
-// MurphyInbox Worker entry points: the API (fetch), inbound mail from Email Routing (email), and
-// background jobs (scheduled).
+// MurphyInbox Worker entry points: the API and mail client autoconfiguration (fetch), inbound mail
+// from Email Routing (email), and background jobs (scheduled).
 import type { Env } from './env';
 import { app } from './app';
 import { handleEmail } from './services/inbound';
 import { handleScheduled } from './cron';
 import { logError } from './lib/log';
 import { ensureMigrated } from './db/migrate';
+import { discovery, isDiscoveryPath } from './routes/discovery';
 
 export default {
-  fetch: app.fetch,
+  fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    if (isDiscoveryPath(new URL(request.url).pathname)) return discovery(request, env);
+    return app.fetch(request, env, ctx);
+  },
 
   async email(message, env, ctx) {
     try {

@@ -185,3 +185,23 @@ export const pushSubscriptionSchema = z.object({
   keys: z.object({ p256dh: base64url, auth: base64url.min(16).max(64) }),
 });
 export const pushEndpointSchema = z.object({ endpoint: z.string().trim().max(1000) });
+
+// App passwords for mail apps (Settings > Account > Mail apps).
+export const appPasswordSchema = z.object({ name: z.string().trim().min(1, 'Name it after the app or device.').max(60) });
+
+// The IMAP/SMTP bridge (bridge/). Message ids are MurphyInbox ids, not IMAP UIDs.
+export const BRIDGE_FOLDERS = ['INBOX', 'Sent', 'Drafts', 'Archive', 'Spam', 'Trash'] as const;
+export type BridgeFolder = (typeof BRIDGE_FOLDERS)[number];
+
+export const bridgeLoginSchema = z.object({
+  username: z.string().trim().min(3).max(254),
+  password: z.string().min(1).max(256),
+  clientIp: z.string().trim().max(64).default('unknown'),
+  protocol: z.enum(['imap', 'smtp']).default('imap'),
+});
+const messageIds = z.array(id).min(1).max(1000);
+export const bridgeFlagsSchema = z.object({ ids: messageIds, read: z.boolean().optional(), flagged: z.boolean().optional() });
+// from: the folder the client sees the messages in; messages that already left it are skipped.
+export const bridgeMoveSchema = z.object({ ids: messageIds, folder: z.enum(BRIDGE_FOLDERS), from: z.enum(BRIDGE_FOLDERS).optional() });
+export const bridgeIdsSchema = z.object({ ids: messageIds });
+export const bridgeRawBatchSchema = z.object({ ids: z.array(id).min(1).max(100), headersOnly: z.boolean().default(false) });

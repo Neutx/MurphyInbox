@@ -13,6 +13,10 @@ export interface Env {
   MAILJET_API_BASE?: string;
   GITHUB_API_BASE?: string;
   WORKER_NAME?: string;
+  // Shared secret of the IMAP/SMTP bridge (bridge/). Unset, the /api/bridge routes don't exist.
+  BRIDGE_TOKEN?: string;
+  // Hostname of the bridge when it can't be derived from the app's address (see mailServerHosts).
+  MAIL_SERVER_HOST?: string;
 }
 
 declare global {
