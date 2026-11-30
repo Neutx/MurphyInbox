@@ -5,12 +5,16 @@
 # Usage (as root, from a checkout of the repository):
 #   sudo bash bridge/deploy/install.sh --domain murphylabs.org --email admin@murphylabs.org \
 #     [--worker-url https://mail.murphylabs.org] [--token <hex>] [--skip-dns-check]
+#     [--dns-cloudflare-credentials /etc/letsencrypt/cloudflare.ini]
 #
 #   --domain       main mail domain; the bridge answers on imap.<domain> and smtp.<domain>
 #   --email        Let's Encrypt account email (recommended; expiry notices go there)
 #   --worker-url   MurphyInbox Worker URL (default https://mail.<domain>)
 #   --token        BRIDGE_TOKEN to use; default keeps the existing one or generates a new one
 #   --skip-dns-check  do not verify that imap/smtp.<domain> resolve to this VM before certbot
+#   --dns-cloudflare-credentials  get the certificate with a Cloudflare DNS challenge (a certbot
+#                  credentials file holding dns_cloudflare_api_token = <DNS Edit token>) instead of
+#                  over port 80, so a new VM can be set up before imap./smtp. point at it
 #
 # Safe to re-run: it upgrades the code, keeps /etc/murphyinbox-bridge/bridge.env, skips
 # work that is already done, and restarts the service.
@@ -41,6 +45,7 @@ WORKER_URL=""
 WORKER_URL_GIVEN=0
 TOKEN=""
 SKIP_DNS_CHECK=0
+CF_CREDENTIALS=""
 TOKEN_CHANGED=0
 UFW_ACTIVE=0
 
@@ -71,6 +76,8 @@ parse_args() {
       --token)        [[ $# -ge 2 ]] || die "--token needs a value"; TOKEN=$2; shift 2 ;;
       --token=*)      TOKEN=${1#*=}; shift ;;
       --skip-dns-check) SKIP_DNS_CHECK=1; shift ;;
+      --dns-cloudflare-credentials) [[ $# -ge 2 ]] || die "--dns-cloudflare-credentials needs a value"; CF_CREDENTIALS=$2; shift 2 ;;
+      --dns-cloudflare-credentials=*) CF_CREDENTIALS=${1#*=}; shift ;;
       -h|--help)      usage 0 ;;
       *)              warn "unknown argument: $1"; usage 2 ;;
     esac
@@ -192,6 +199,9 @@ install_packages() {
   command -v npm >/dev/null || die "npm not found (it ships with the NodeSource nodejs package)"
 
   apt-get install -y -qq certbot >/dev/null
+  if [[ -n "$CF_CREDENTIALS" ]]; then
+    apt-get install -y -qq python3-certbot-dns-cloudflare >/dev/null
+  fi
   info "certbot $(certbot --version 2>&1 | awk '{print $2}')"
 
   if (( UFW_ACTIVE )); then
@@ -428,7 +438,13 @@ obtain_certificate() {
   if [[ -f "/etc/letsencrypt/renewal/${CERT_NAME}.conf" && -d "/etc/letsencrypt/live/${CERT_NAME}" ]]; then
     info "certificate ${CERT_NAME} already exists; renewals run from certbot.timer"
   else
-    if (( SKIP_DNS_CHECK )); then
+    local challenge=(--standalone)
+    if [[ -n "$CF_CREDENTIALS" ]]; then
+      [[ -f "$CF_CREDENTIALS" ]] || die "no such file: $CF_CREDENTIALS"
+      chmod 600 "$CF_CREDENTIALS"
+      # The DNS challenge works wherever imap./smtp. point, and renewals keep using it.
+      challenge=(--dns-cloudflare --dns-cloudflare-credentials "$CF_CREDENTIALS" --dns-cloudflare-propagation-seconds 30)
+    elif (( SKIP_DNS_CHECK )); then
       warn "skipping DNS check (--skip-dns-check)"
     else
       check_dns
@@ -440,7 +456,7 @@ obtain_certificate() {
       warn "no --email given; Let's Encrypt cannot send you expiry warnings"
     fi
     # --standalone needs port 80 free on this machine for the HTTP-01 challenge.
-    certbot certonly --standalone --non-interactive --agree-tos "${email_args[@]}" \
+    certbot certonly "${challenge[@]}" --non-interactive --agree-tos "${email_args[@]}" \
       --cert-name "$CERT_NAME" -d "imap.${DOMAIN}" -d "smtp.${DOMAIN}" \
       --deploy-hook "$HOOK"
   fi
